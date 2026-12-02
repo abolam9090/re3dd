@@ -1,4 +1,4 @@
-name: Build d3d9.dll
+name: Build d3d9.dll with ReShade chain-load
 on:
   workflow_dispatch:
 
@@ -7,6 +7,26 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Patch proxy.cpp to load ReShade32.dll
+        shell: pwsh
+        run: |
+          $f = 'src\proxy.cpp'
+          $t = [System.IO.File]::ReadAllText($f)
+          $a = 'static void init() {'
+          $b = 'realModule=LoadLibraryA(sys);'
+          if (-not ($t.Contains($a) -and $t.Contains($b))) { throw 'proxy.cpp does not match, patch not applied' }
+          $helper = @'
+          static void loadReShade(){
+            const std::string path=root+"\\ReShade32.dll";
+            if(GetFileAttributesA(path.c_str())==INVALID_FILE_ATTRIBUTES){log("RESHADE not found: %s",path.c_str());return;}
+            HMODULE m=LoadLibraryA(path.c_str());
+            log("RESHADE LoadLibrary %s result=%p error=%lu",path.c_str(),(void*)m,m?0ul:GetLastError());
+          }
+          '@
+          $t = $t.Replace($a, $helper + "`n" + $a)
+          $t = $t.Replace($b, $b + 'loadReShade();')
+          [System.IO.File]::WriteAllText($f, $t, (New-Object System.Text.UTF8Encoding($false)))
 
       - uses: ilammy/msvc-dev-cmd@v1
         with:
